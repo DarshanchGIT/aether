@@ -1,0 +1,24 @@
+{
+  "name": "aether",
+  "private": true,
+  "scripts": {
+    "setup": "./install.sh",
+    "qr": "npm --prefix bridge run qr",
+    "pair": "npm --prefix bridge run pair",
+    "notif": "npm --prefix bridge run notif",
+    "start": "npm --prefix bridge run start",
+    "dev": "npm --prefix bridge run dev",
+    "bridge": "npm --prefix bridge run bridge",
+    "build": "npm --prefix bridge run build",
+    "test": "npm --prefix bridge run test",
+    "hooks": "npm --prefix bridge run hooks",
+    "service:install": "npm --prefix bridge run service:install",
+    "service:start": "npm --prefix bridge run service:start",
+    "service:stop": "npm --prefix bridge run service:stop",
+    "service:restart": "npm --prefix bridge run service:restart",
+    "service:status": "npm --prefix bridge run service:status",
+    "service:logs": "npm --prefix bridge run service:logs",
+    "apk": "sh -c 'FLUTTER=$(command -v flutter || echo \"$HOME/flutter/bin/flutter\"); cd app && \"$FLUTTER\" build apk --release'",
+    "apk:install": "adb install -r app/build/app/outputs/flutter-apk/app-release.apk"
+  }
+}

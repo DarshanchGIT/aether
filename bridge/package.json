@@ -1,0 +1,46 @@
+{
+  "name": "aether-bridge",
+  "version": "1.0.0",
+  "description": "Linux Host Bridge for Aether mobile agent steering",
+  "type": "module",
+  "main": "./dist/index.js",
+  "bin": {
+    "aether-bridge": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "tsx src/cli.ts start",
+    "start": "node dist/cli.js start",
+    "qr": "tsx src/cli.ts pair",
+    "pair": "tsx src/cli.ts pair",
+    "notif": "tsx src/cli.ts test-notif",
+    "bridge": "npm run build && node dist/cli.js start",
+    "hooks": "npm run build && node dist/cli.js install-hooks",
+    "service:install": "npm run build && node dist/cli.js install-service && systemctl --user daemon-reload && systemctl --user enable --now aether-bridge.service",
+    "service:start": "systemctl --user start aether-bridge.service",
+    "service:stop": "systemctl --user stop aether-bridge.service",
+    "service:restart": "npm run build && systemctl --user restart aether-bridge.service && systemctl --user status aether-bridge.service --no-pager",
+    "service:status": "systemctl --user status aether-bridge.service --no-pager",
+    "service:logs": "journalctl --user -u aether-bridge.service -f"
+  },
+  "dependencies": {
+    "@fastify/websocket": "^11.0.0",
+    "@lydell/node-pty": "^1.1.0",
+    "bonjour-service": "^1.3.0",
+    "chokidar": "^4.0.3",
+    "fastify": "^5.2.1",
+    "qrcode-terminal": "^0.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/qrcode-terminal": "^0.12.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

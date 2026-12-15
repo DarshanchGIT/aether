@@ -1,0 +1,33 @@
+# Node / Bridge
+node_modules/
+bridge/node_modules/
+bridge/dist/
+bridge/.vitest/
+.vitest/
+coverage/
+
+# Flutter / Android
+app/build/
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/android/.gradle/
+app/android/.kotlin/
+app/android/build/
+app/android/local.properties
+app/android/key.properties
+app/android/app/debug/
+app/android/app/profile/
+app/android/app/release/
+*.keystore
+*.jks
+
+# Environment / Secrets
+.env
+.env.*
+
+# OS / Editor / Backups
+.DS_Store
+Thumbs.db
+*.log
+*.bak
