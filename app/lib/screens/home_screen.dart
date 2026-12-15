@@ -127,13 +127,16 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        FleetPulseDot(
-                          online: hosts.any(
-                            (h) =>
-                                fleet.routeForHost(h.machineId) !=
-                                ConnectionRoute.offline,
+                        if (fleet.allHostsPaused)
+                          Icon(
+                            LucideIcons.pause,
+                            size: 12,
+                            color: p.textMuted,
+                          )
+                        else
+                          FleetPulseDot(
+                            online: fleet.onlineHostCount > 0,
                           ),
-                        ),
                         const SizedBox(width: 7),
                         Text(
                           fleet.previewSampleMode
@@ -143,9 +146,23 @@ class _HomeScreenState extends State<HomeScreen> {
                             p,
                             size: 12.5,
                             weight: FontWeight.w500,
-                            color: p.textPrimary,
+                            color: fleet.allHostsPaused
+                                ? p.textMuted
+                                : p.textPrimary,
                           ),
                         ),
+                        if (fleet.allHostsPaused) ...[
+                          const SizedBox(width: 5),
+                          Text(
+                            '· Paused',
+                            style: AetherTypography.metadata(
+                              p,
+                              size: 12,
+                              weight: FontWeight.w500,
+                              color: p.textMuted,
+                            ),
+                          ),
+                        ],
                         const SizedBox(width: 5),
                         Icon(
                           _machinesExpanded

@@ -120,6 +120,7 @@ enum AccessMode {
 enum ConnectionRoute {
   lan('LAN'),
   tailscale('Tailscale'),
+  paused('Paused'),
   offline('Offline');
 
   const ConnectionRoute(this.label);
@@ -192,6 +193,7 @@ class PairedHost {
     required this.lanUrl,
     this.tailscaleUrl,
     required this.token,
+    this.paused = false,
   });
 
   final int v;
@@ -200,6 +202,7 @@ class PairedHost {
   final String lanUrl;
   final String? tailscaleUrl;
   final String token;
+  final bool paused;
 
   factory PairedHost.fromJson(Map<String, dynamic> json) {
     final lanRaw = (json['lanUrl'] as String? ?? '').trim();
@@ -213,6 +216,7 @@ class PairedHost {
           ? null
           : _stripTrailingSlash(tsRaw),
       token: json['token'] as String? ?? '',
+      paused: json['paused'] == true,
     );
   }
 
@@ -272,6 +276,7 @@ class PairedHost {
     'lanUrl': lanUrl,
     'tailscaleUrl': tailscaleUrl,
     'token': token,
+    'paused': paused,
   };
 
   PairedHost copyWith({
@@ -282,6 +287,7 @@ class PairedHost {
     String? tailscaleUrl,
     bool clearTailscaleUrl = false,
     String? token,
+    bool? paused,
   }) {
     return PairedHost(
       v: v ?? this.v,
@@ -294,6 +300,7 @@ class PairedHost {
                 ? _stripTrailingSlash(tailscaleUrl)
                 : this.tailscaleUrl),
       token: token ?? this.token,
+      paused: paused ?? this.paused,
     );
   }
 

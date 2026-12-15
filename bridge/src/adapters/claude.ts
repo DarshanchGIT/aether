@@ -161,6 +161,10 @@ export function formatToolCommandOrDetail(
   return JSON.stringify(input, null, 2);
 }
 
+export interface ClaudeAdapterOptions {
+  hasConnectedClients?: () => boolean;
+}
+
 export class ClaudeAdapter implements AgentAdapter {
   readonly kind = 'claude' as const;
 
@@ -171,6 +175,15 @@ export class ClaudeAdapter implements AgentAdapter {
   private readonly listeners = new Set<BridgeEventListener>();
   private watcher: FSWatcher | null = null;
   private projectsDir: string = getProjectsDir();
+  private hasConnectedClients: () => boolean;
+
+  constructor(options?: ClaudeAdapterOptions) {
+    this.hasConnectedClients = options?.hasConnectedClients ?? (() => true);
+  }
+
+  setHasConnectedClients(fn: () => boolean): void {
+    this.hasConnectedClients = fn;
+  }
 
   onEvent(listener: BridgeEventListener): () => void {
     this.listeners.add(listener);
@@ -700,6 +713,10 @@ export class ClaudeAdapter implements AgentAdapter {
       };
     }
 
+    if (!this.hasConnectedClients()) {
+      return {};
+    }
+
     const approval: ApprovalRequest = {
       id: crypto.randomUUID(),
       sessionId: state.sessionId,
@@ -721,19 +738,7 @@ export class ClaudeAdapter implements AgentAdapter {
     const timeoutMs = getApprovalTimeoutMs();
     return new Promise<Record<string, unknown>>((resolve) => {
       const timer = setTimeout(() => {
-        if (!this.pendingApprovals.has(approval.id)) return;
-        this.pendingApprovals.delete(approval.id);
-        state.pendingApproval = null;
-        state.updatedAt = new Date().toISOString();
-
-        this.emit({
-          type: 'approval.resolved',
-          approvalId: approval.id,
-          sessionId: state.sessionId,
-          decision: 'timeout',
-        });
-        this.emit({ type: 'session.updated', session: this.buildSummary(state) });
-        resolve({});
+        this.expirePendingApproval(approval.id);
       }, timeoutMs);
 
       this.pendingApprovals.set(approval.id, {
@@ -742,6 +747,48 @@ export class ClaudeAdapter implements AgentAdapter {
         timer,
       });
     });
+  }
+
+  private expirePendingApproval(approvalId: string): boolean {
+    const entry = this.pendingApprovals.get(approvalId);
+    if (!entry) return false;
+
+    clearTimeout(entry.timer);
+    this.pendingApprovals.delete(approvalId);
+
+    const state = this.sessions.get(entry.approval.sessionId);
+    if (state) {
+      if (state.pendingApproval?.id === approvalId) {
+        state.pendingApproval = null;
+      }
+      state.updatedAt = new Date().toISOString();
+    }
+
+    this.emit({
+      type: 'approval.resolved',
+      approvalId,
+      sessionId: entry.approval.sessionId,
+      decision: 'timeout',
+    });
+    if (state) {
+      this.emit({ type: 'session.updated', session: this.buildSummary(state) });
+    }
+    entry.resolve({});
+    return true;
+  }
+
+  /**
+   * Immediately releases all waiting permission hooks with `{}` (e.g. when the
+   * last phone disconnects) so Claude falls back to its local terminal prompt.
+   */
+  releasePendingApprovals(): number {
+    let released = 0;
+    for (const approvalId of Array.from(this.pendingApprovals.keys())) {
+      if (this.expirePendingApproval(approvalId)) {
+        released += 1;
+      }
+    }
+    return released;
   }
 
   resolveApproval(approvalId: string, decision: ApprovalDecision): boolean {

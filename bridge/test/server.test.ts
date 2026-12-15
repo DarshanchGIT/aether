@@ -595,4 +595,59 @@ describe('BridgeServer REST & WebSocket protocol', () => {
 
     client.ws.close();
   });
+
+  it('passes through PermissionRequest hooks immediately when 0 WS clients are connected and unblocks when the last WS client disconnects', async () => {
+    const config = loadOrCreateConfig();
+    bridge = createBridgeServer({
+      config: { ...config, port: 0 },
+      host: '127.0.0.1',
+    });
+    const address = await bridge.start();
+    const baseUrl = address.replace('[::1]', '127.0.0.1');
+    const wsUrl = `${baseUrl.replace('http://', 'ws://')}/ws?token=${config.authToken}`;
+
+    // 1. With 0 WS clients connected, hook returns {} immediately
+    const t0 = Date.now();
+    const zeroClientRes = await fetch(`${baseUrl}/internal/claude-hook/permission`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        session_id: 'zero-client-sess',
+        cwd: '/tmp',
+        tool_name: 'Bash',
+        tool_input: { command: 'echo fast' },
+      }),
+    });
+    expect(zeroClientRes.status).toBe(200);
+    expect(await zeroClientRes.json()).toEqual({});
+    expect(Date.now() - t0).toBeLessThan(200);
+
+    // 2. With 1 WS client connected, hook blocks for approval, then unblocks immediately on disconnect
+    const client = await connectWs(wsUrl);
+    await client.waitForEvent('hello');
+
+    const hookPromise = fetch(`${baseUrl}/internal/claude-hook/permission`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        session_id: 'disconnect-unblock-sess',
+        cwd: '/tmp',
+        tool_name: 'Bash',
+        tool_input: { command: 'echo wait-then-release' },
+      }),
+    });
+
+    await client.waitForEvent(
+      'approval.requested',
+      (e) => e.approval.sessionId === 'claude:disconnect-unblock-sess',
+    );
+
+    const disconnectStart = Date.now();
+    client.ws.close();
+
+    const unblockRes = await hookPromise;
+    expect(unblockRes.status).toBe(200);
+    expect(await unblockRes.json()).toEqual({});
+    expect(Date.now() - disconnectStart).toBeLessThan(500);
+  });
 });

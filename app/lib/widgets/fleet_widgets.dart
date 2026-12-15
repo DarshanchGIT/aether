@@ -174,6 +174,7 @@ class ConnectedMachinesDrawer extends StatelessWidget {
                 host: hosts[i],
                 route: fleet.routeForHost(hosts[i].machineId),
                 isSample: fleet.previewSampleMode,
+                onTogglePause: () => fleet.toggleHostPaused(hosts[i].machineId),
                 onRemove: fleet.previewSampleMode
                     ? null
                     : () => fleet.removeHost(hosts[i].machineId),
@@ -201,26 +202,38 @@ class _MachineRow extends StatelessWidget {
     required this.host,
     required this.route,
     required this.isSample,
+    required this.onTogglePause,
     this.onRemove,
   });
 
   final PairedHost host;
   final ConnectionRoute route;
   final bool isSample;
+  final VoidCallback onTogglePause;
   final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
     final p = context.aether;
+    final isPaused = route == ConnectionRoute.paused;
     final routeColor = switch (route) {
       ConnectionRoute.lan => p.statusLive,
       ConnectionRoute.tailscale => p.accent,
+      ConnectionRoute.paused => p.textSubtle,
       ConnectionRoute.offline => p.textSubtle,
     };
+    final activeUrl =
+        route == ConnectionRoute.tailscale && host.tailscaleUrl != null
+            ? host.tailscaleUrl!
+            : host.lanUrl;
 
     return Row(
       children: [
-        Icon(LucideIcons.laptop, size: 17, color: p.textMuted),
+        Icon(
+          LucideIcons.laptop,
+          size: 17,
+          color: isPaused ? p.textSubtle : p.textMuted,
+        ),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -228,47 +241,107 @@ class _MachineRow extends StatelessWidget {
             children: [
               Text(
                 host.hostname,
-                style: AetherTypography.cardHeading(p).copyWith(fontSize: 14.5),
-              ),
-              Text(
-                route == ConnectionRoute.tailscale &&
-                        host.tailscaleUrl != null
-                    ? host.tailscaleUrl!
-                    : host.lanUrl,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: AetherTypography.metadata(
-                  p,
-                  size: 11.5,
-                  color: p.textSubtle,
+                style: AetherTypography.cardHeading(p).copyWith(
+                  fontSize: 14.5,
+                  color: isPaused ? p.textMuted : p.textPrimary,
                 ),
+              ),
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: routeColor,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  if (isPaused)
+                    Flexible(
+                      child: Text(
+                        'Paused · alerts off',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AetherTypography.metadata(
+                          p,
+                          size: 11.5,
+                          color: p.textMuted,
+                        ),
+                      ),
+                    )
+                  else ...[
+                    Text(
+                      route.label,
+                      style: AetherTypography.metadata(
+                        p,
+                        size: 11.5,
+                        weight: FontWeight.w500,
+                        color: routeColor,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        '· $activeUrl',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AetherTypography.metadata(
+                          p,
+                          size: 11.5,
+                          color: p.textSubtle,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),
         ),
         const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(9999),
-            color: routeColor.withValues(alpha: 0.14),
-          ),
-          child: Text(
-            route.label,
-            style: AetherTypography.metadata(
-              p,
-              size: 11.5,
-              weight: FontWeight.w500,
-              color: routeColor,
+        Semantics(
+          button: true,
+          label: isPaused
+              ? 'Resume ${host.hostname}'
+              : 'Pause ${host.hostname}',
+          child: QuietGlassPill(
+            onTap: onTogglePause,
+            selected: isPaused,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  isPaused ? LucideIcons.play : LucideIcons.pause,
+                  size: 12,
+                  color: isPaused ? p.accent : p.secondaryPillText,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  isPaused ? 'Resume' : 'Pause',
+                  style: AetherTypography.metadata(
+                    p,
+                    size: 11.5,
+                    weight: isPaused ? FontWeight.w600 : FontWeight.w500,
+                    color: isPaused ? p.accent : p.secondaryPillText,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
         if (onRemove != null && !isSample) ...[
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           IconButton(
             onPressed: onRemove,
             icon: Icon(LucideIcons.trash2, size: 15, color: p.textSubtle),
             visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            padding: EdgeInsets.zero,
             tooltip: 'Unpair laptop',
           ),
         ],

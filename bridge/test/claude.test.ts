@@ -397,4 +397,69 @@ describe('ClaudeAdapter & hooks', () => {
     });
     expect(events.filter((e) => e.type === 'approval.requested')).toHaveLength(1);
   });
+
+  it('passes through PermissionRequest hooks in 0ms when no clients are connected and unblocks on releasePendingApprovals()', async () => {
+    const projectsDir = makeTempDir('aether-claude-passthrough-');
+    process.env.CLAUDE_PROJECTS_DIR = projectsDir;
+
+    let clientsConnected = false;
+    const adapter = new ClaudeAdapter({
+      hasConnectedClients: () => clientsConnected,
+    });
+    adapters.push(adapter);
+    await adapter.start();
+
+    const events: ServerWsEvent[] = [];
+    adapter.onEvent((evt) => events.push(evt));
+
+    // 1. With 0 connected clients, hook returns {} immediately and leaves pendingApproval null
+    const startMs = Date.now();
+    const passthroughRes = await adapter.handlePermissionHook({
+      session_id: 'no-clients-sess',
+      cwd: '/tmp',
+      tool_name: 'Bash',
+      tool_input: { command: 'echo local' },
+    });
+    const elapsedMs = Date.now() - startMs;
+
+    expect(passthroughRes).toEqual({});
+    expect(elapsedMs).toBeLessThan(50);
+    expect(adapter.getSession('claude:no-clients-sess')?.pendingApproval).toBeNull();
+    expect(events.some((e) => e.type === 'approval.requested')).toBe(false);
+
+    // 2. When a client connects, hook blocks until releasePendingApprovals() is called
+    clientsConnected = true;
+    const blockedPromise = adapter.handlePermissionHook({
+      session_id: 'disconnect-sess',
+      cwd: '/tmp',
+      tool_name: 'Bash',
+      tool_input: { command: 'npm run build' },
+    });
+
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        if (events.some((e) => e.type === 'approval.requested')) resolve();
+        else setTimeout(check, 5);
+      };
+      check();
+    });
+
+    expect(adapter.getSession('claude:disconnect-sess')?.pendingApproval).not.toBeNull();
+
+    const releaseStartMs = Date.now();
+    const releasedCount = adapter.releasePendingApprovals();
+    expect(releasedCount).toBe(1);
+    expect(await blockedPromise).toEqual({});
+    expect(Date.now() - releaseStartMs).toBeLessThan(50);
+
+    expect(adapter.getSession('claude:disconnect-sess')?.pendingApproval).toBeNull();
+    expect(
+      events.some(
+        (e) =>
+          e.type === 'approval.resolved' &&
+          e.sessionId === 'claude:disconnect-sess' &&
+          e.decision === 'timeout',
+      ),
+    ).toBe(true);
+  });
 });

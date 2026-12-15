@@ -61,6 +61,29 @@ void main() {
       );
     });
 
+    test('PairedHost.paused JSON round-trip, copyWith, and backwards compatibility', () {
+      expect(ConnectionRoute.paused.label, 'Paused');
+
+      final legacy = PairedHost.fromJson({
+        'machineId': 'm-legacy',
+        'hostname': 'legacy-box',
+        'lanUrl': 'http://192.168.1.5:7777',
+        'token': 'tok-legacy',
+      });
+      expect(legacy.paused, isFalse);
+
+      final paused = legacy.copyWith(paused: true);
+      expect(paused.paused, isTrue);
+
+      final roundTrip = PairedHost.fromJson(paused.toJson());
+      expect(roundTrip.paused, isTrue);
+      expect(roundTrip.machineId, 'm-legacy');
+
+      final resumed = roundTrip.copyWith(paused: false);
+      expect(resumed.paused, isFalse);
+      expect(resumed.toJson()['paused'], isFalse);
+    });
+
     test('AccessMode wire serialization and SessionSummary.fromJson', () {
       expect(AccessMode.autoEdit.wireName, 'auto_edit');
       expect(AccessMode.autoEdit.displayName, 'Auto-Edit');

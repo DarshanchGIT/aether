@@ -52,6 +52,7 @@ class FleetController extends ChangeNotifier {
   final Map<String, List<SessionSummary>> _sampleSessions = {};
   final Map<String, List<ChatMessage>> _sampleMessages = {};
   final Map<String, String> _samplePty = {};
+  final Set<String> _samplePausedHostIds = {};
 
   BonsoirDiscovery? _mdnsDiscovery;
   StreamSubscription<BonsoirDiscoveryEvent>? _mdnsSub;
@@ -125,9 +126,41 @@ class FleetController extends ChangeNotifier {
 
   int get pairedHostCount => hosts.length;
 
+  bool isHostPaused(String machineId) {
+    if (previewSampleMode) {
+      return _samplePausedHostIds.contains(machineId);
+    }
+    final conn = _connections[machineId];
+    if (conn != null) return conn.isPaused;
+    for (final h in _hosts) {
+      if (h.machineId == machineId) return h.paused;
+    }
+    return false;
+  }
+
+  bool get allHostsPaused =>
+      hosts.isNotEmpty && hosts.every((h) => isHostPaused(h.machineId));
+
+  int get onlineHostCount {
+    var count = 0;
+    for (final h in hosts) {
+      final route = routeForHost(h.machineId);
+      if (route == ConnectionRoute.lan || route == ConnectionRoute.tailscale) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   ConnectionRoute routeForHost(String machineId) {
     if (previewSampleMode) {
+      if (_samplePausedHostIds.contains(machineId)) {
+        return ConnectionRoute.paused;
+      }
       return SampleFleet.routes[machineId] ?? ConnectionRoute.lan;
+    }
+    if (isHostPaused(machineId)) {
+      return ConnectionRoute.paused;
     }
     return _connections[machineId]?.route ?? ConnectionRoute.offline;
   }
@@ -154,7 +187,7 @@ class FleetController extends ChangeNotifier {
     if (previewSampleMode) {
       for (final h in SampleFleet.hosts) {
         final list = _sampleSessions[h.machineId] ?? const [];
-        final route = SampleFleet.routes[h.machineId] ?? ConnectionRoute.lan;
+        final route = routeForHost(h.machineId);
         for (final s in list) {
           items.add(HostSessionRef(host: h, session: s, route: route));
         }
@@ -388,6 +421,9 @@ class FleetController extends ChangeNotifier {
 
   void toggleSamplePreview([bool? enabled]) {
     _previewSampleMode = enabled ?? !_previewSampleMode;
+    if (!_previewSampleMode) {
+      _samplePausedHostIds.clear();
+    }
     if (_previewSampleMode && _sampleSessions.isEmpty) {
       _seedSampleData();
     }
@@ -428,6 +464,58 @@ class FleetController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setHostPaused(String machineId, bool paused) async {
+    if (previewSampleMode) {
+      final changed = paused
+          ? _samplePausedHostIds.add(machineId)
+          : _samplePausedHostIds.remove(machineId);
+      if (changed) {
+        if (paused) {
+          final list = _sampleSessions[machineId];
+          if (list != null) {
+            for (var i = 0; i < list.length; i++) {
+              final s = list[i];
+              if (s.pendingApproval != null ||
+                  s.status == SessionStatus.needsApproval) {
+                list[i] = s.copyWith(
+                  status: s.status == SessionStatus.needsApproval
+                      ? SessionStatus.idle
+                      : s.status,
+                  clearPendingApproval: true,
+                );
+              }
+            }
+          }
+        }
+        notifyListeners();
+      }
+      return;
+    }
+
+    final idx = _hosts.indexWhere((h) => h.machineId == machineId);
+    if (idx < 0) return;
+
+    final updated = _hosts[idx].copyWith(paused: paused);
+    _hosts[idx] = updated;
+    final saveFuture = _storage.saveHosts(_hosts);
+
+    final conn = _connections[machineId];
+    if (conn != null) {
+      conn.updateHost(updated);
+      if (paused) {
+        await conn.pause();
+      } else {
+        unawaited(conn.connect());
+      }
+    }
+    notifyListeners();
+    await saveFuture;
+  }
+
+  Future<void> toggleHostPaused(String machineId) {
+    return setHostPaused(machineId, !isHostPaused(machineId));
+  }
+
   Future<void> removeHost(String machineId) async {
     _hosts.removeWhere((h) => h.machineId == machineId);
     final conn = _connections.remove(machineId);
@@ -443,6 +531,7 @@ class FleetController extends ChangeNotifier {
 
   Future<void> refreshAll() async {
     for (final conn in _connections.values) {
+      if (conn.isPaused) continue;
       if (conn.route == ConnectionRoute.offline) {
         await conn.connect();
       } else {
@@ -763,6 +852,7 @@ class FleetController extends ChangeNotifier {
       httpClient: _httpClient,
       webSocketFactory: _webSocketFactory,
       onApprovalRequested: (h, approval) {
+        if (isHostPaused(h.machineId)) return;
         unawaited(
           _notifications.showApprovalNotification(
             host: h,
@@ -773,7 +863,11 @@ class FleetController extends ChangeNotifier {
     );
     conn.addListener(_onConnectionChanged);
     _connections[host.machineId] = conn;
-    unawaited(conn.connect());
+    if (host.paused) {
+      unawaited(conn.pause());
+    } else {
+      unawaited(conn.connect());
+    }
   }
 
   void _onConnectionChanged() {

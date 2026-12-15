@@ -19,7 +19,9 @@ class HostConnection extends ChangeNotifier {
     WebSocketChannelFactory? webSocketFactory,
     this.onApprovalRequested,
   }) : _http = httpClient ?? http.Client(),
-       _wsFactory = webSocketFactory ?? WebSocketChannel.connect;
+       _wsFactory = webSocketFactory ?? WebSocketChannel.connect,
+       _paused = _host.paused,
+       _route = _host.paused ? ConnectionRoute.paused : ConnectionRoute.offline;
 
   PairedHost _host;
   final http.Client _http;
@@ -27,11 +29,12 @@ class HostConnection extends ChangeNotifier {
   final void Function(PairedHost host, ApprovalRequest approval)?
   onApprovalRequested;
 
-  ConnectionRoute _route = ConnectionRoute.offline;
+  ConnectionRoute _route;
   String? _activeBaseUrl;
   String? _lastError;
   bool _disposed = false;
   bool _connecting = false;
+  bool _paused;
   int _backoffAttempts = 0;
 
   WebSocketChannel? _channel;
@@ -54,7 +57,9 @@ class HostConnection extends ChangeNotifier {
   ConnectionRoute get route => _route;
   String? get activeBaseUrl => _activeBaseUrl;
   String? get lastError => _lastError;
-  bool get isConnected => _route != ConnectionRoute.offline && _channel != null;
+  bool get isPaused => _paused;
+  bool get isConnected =>
+      !_paused && _route != ConnectionRoute.offline && _channel != null;
   int get totalSessions => math.max(_totalSessions, _sessionsById.length);
   bool get hasMoreSessions => _hasMoreSessions;
 
@@ -77,11 +82,13 @@ class HostConnection extends ChangeNotifier {
 
   /// Updates the host metadata (for instance when mDNS discovers a new LAN IP)
   /// and reconnects if we are currently offline or routed via Tailscale.
+  /// When paused, updates host endpoints while staying paused until resumed.
   void updateHost(PairedHost updated) {
     final lanChanged = updated.lanUrl != _host.lanUrl;
     _host = updated;
     notifyListeners();
-    if (lanChanged &&
+    if (!_paused &&
+        lanChanged &&
         (_route == ConnectionRoute.offline ||
             _route == ConnectionRoute.tailscale)) {
       _backoffAttempts = 0;
@@ -89,9 +96,44 @@ class HostConnection extends ChangeNotifier {
     }
   }
 
+  /// Pauses this host's LAN/Tailscale connection & approval notifications
+  /// without unpairing or deleting credentials.
+  Future<void> pause() async {
+    if (_disposed) return;
+    _paused = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _backoffAttempts = 0;
+    await _closeSocketOnly();
+    if (_disposed) return;
+    _route = ConnectionRoute.paused;
+    _activeBaseUrl = null;
+    _lastError = null;
+    _pendingApprovalInFlight.clear();
+    _notifiedApprovalIds.clear();
+    for (final entry in _sessionsById.entries.toList()) {
+      final session = entry.value;
+      if (session.pendingApproval != null ||
+          session.status == SessionStatus.needsApproval) {
+        _sessionsById[entry.key] = session.copyWith(
+          status: session.status == SessionStatus.needsApproval
+              ? SessionStatus.idle
+              : session.status,
+          clearPendingApproval: true,
+        );
+      }
+    }
+    notifyListeners();
+  }
+
   /// Probes LAN first (2.5s timeout), falls back to Tailscale, then opens `/ws`.
   Future<void> connect() async {
     if (_disposed || _connecting) return;
+    _paused = false;
+    if (_route == ConnectionRoute.paused) {
+      _route = ConnectionRoute.offline;
+      notifyListeners();
+    }
     _connecting = true;
     _reconnectTimer?.cancel();
 
@@ -123,7 +165,7 @@ class HostConnection extends ChangeNotifier {
         }
       }
 
-      if (_disposed) return;
+      if (_disposed || _paused) return;
 
       if (chosenUrl == null) {
         _setOffline('Host unreachable on LAN or Tailscale.');
@@ -138,9 +180,10 @@ class HostConnection extends ChangeNotifier {
       notifyListeners();
 
       await _openWebSocket(chosenUrl);
+      if (_disposed || _paused) return;
       await fetchSessions();
     } catch (e) {
-      if (!_disposed) {
+      if (!_disposed && !_paused) {
         _setOffline(e.toString());
         _scheduleReconnect();
       }
@@ -191,12 +234,12 @@ class HostConnection extends ChangeNotifier {
         }
       },
       onError: (Object err) {
-        if (_disposed) return;
+        if (_disposed || _paused) return;
         _setOffline(err.toString());
         _scheduleReconnect();
       },
       onDone: () {
-        if (_disposed) return;
+        if (_disposed || _paused) return;
         _setOffline('Connection closed.');
         _scheduleReconnect();
       },
@@ -224,13 +267,22 @@ class HostConnection extends ChangeNotifier {
   }
 
   void _scheduleReconnect() {
-    if (_disposed) return;
+    if (_disposed || _paused) return;
     _reconnectTimer?.cancel();
     final seconds = math.min(30, 2 * math.pow(2, _backoffAttempts).toInt());
     _backoffAttempts = math.min(_backoffAttempts + 1, 5);
     _reconnectTimer = Timer(Duration(seconds: seconds), () {
-      connect();
+      if (!_disposed && !_paused) {
+        connect();
+      }
     });
+  }
+
+  void _notifyApproval(ApprovalRequest approval) {
+    if (_paused) return;
+    if (_notifiedApprovalIds.add(approval.id)) {
+      onApprovalRequested?.call(_host, approval);
+    }
   }
 
   Future<void> _closeSocketOnly() async {
@@ -265,8 +317,8 @@ class HostConnection extends ChangeNotifier {
           );
           _sessionsById[summary.id] = summary;
           final approval = summary.pendingApproval;
-          if (approval != null && _notifiedApprovalIds.add(approval.id)) {
-            onApprovalRequested?.call(_host, approval);
+          if (approval != null) {
+            _notifyApproval(approval);
           }
         }
         _totalSessions =
@@ -285,8 +337,8 @@ class HostConnection extends ChangeNotifier {
           );
           _sessionsById[summary.id] = summary;
           final approval = summary.pendingApproval;
-          if (approval != null && _notifiedApprovalIds.add(approval.id)) {
-            onApprovalRequested?.call(_host, approval);
+          if (approval != null) {
+            _notifyApproval(approval);
           }
           notifyListeners();
         }
@@ -358,9 +410,7 @@ class HostConnection extends ChangeNotifier {
               pendingApproval: approval,
             );
           }
-          if (_notifiedApprovalIds.add(approval.id)) {
-            onApprovalRequested?.call(_host, approval);
-          }
+          _notifyApproval(approval);
           notifyListeners();
         }
         break;
@@ -431,7 +481,9 @@ class HostConnection extends ChangeNotifier {
     if (trimmed.isEmpty) return;
 
     if (_channel == null) {
-      _lastError = 'Laptop is offline — prompt could not be sent.';
+      _lastError = _paused
+          ? 'Laptop is paused — resume to send prompts.'
+          : 'Laptop is offline — prompt could not be sent.';
       notifyListeners();
       return;
     }

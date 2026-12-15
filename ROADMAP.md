@@ -67,4 +67,5 @@ Living roadmap capturing live-testing feedback, UX/IA upgrades, and performance/
 
 ## Milestone 3 — Multi-Laptop Onboarding & Further Live Feedback
 - [x] **One-command Linux laptop setup script (`./install.sh`):** Fast onboarding for Laptop #2 (build bridge, install hooks, register `systemd --user` service, print pairing QR, plus `--apk`, `--all`, `--qr`, `--no-hooks`, `--no-service`).
+- [x] **Per-Laptop Pause / Resume Toggle & Zero-Phone Hook Pass-Through (`v1.0.7+8`):** 1-tap `Pause` / `Resume` toggle per paired laptop in `ConnectedMachinesDrawer` (persisted via `PairedHost.paused` without unpairing or re-scanning QR, suppressing LAN/Tailscale reconnects & approval notifications, plus Home `· Paused` indicator), combined with bridge 0ms hook pass-through when 0 phones are connected.
 - [ ] *(Additional live-testing feedback items to be appended here as we test Chat, Approvals, Changes, New Session, Voice, and Notifications.)*

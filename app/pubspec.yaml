@@ -1,7 +1,7 @@
 name: aether
 description: "Aether — personal zero-cloud mobile remote-control for local AI coding agents."
 publish_to: 'none'
-version: 1.0.6+7
+version: 1.0.7+8
 
 environment:
   sdk: ^3.13.1

@@ -65,7 +65,7 @@ aether/
 │   │       ├── codex.ts              # codex app-server JSON-RPC 2.0 (approvalPolicy / sandbox)
 │   │       └── pty.ts                # @lydell/node-pty (with script fallback) universal terminal
 │   └── test/                         # Vitest suite (REST/WS, pagination, access modes, sanitize, agy, gitDiff, config)
-└── app/                              # Flutter Android APK (dev.aether.aether, v1.0.6+7)
+└── app/                              # Flutter Android APK (dev.aether.aether, v1.0.7+8)
     ├── android/app/src/main/res/
     │   ├── drawable*/                # Glacial Monolith ic_stat_aether, ic_launcher_monochrome, ic_notif_agent_{claude,agy,codex,pty}.png
     │   ├── mipmap*/                  # Glacial Monolith adaptive/round/legacy launcher icons
@@ -146,8 +146,8 @@ flutter build apk --release
 
 ---
 
-## 6. Shipped Features (through `v1.0.6+7`) & Current Status
-- **Shipped through `v1.0.6+7`:**
+## 6. Shipped Features (through `v1.0.7+8`) & Current Status
+- **Shipped through `v1.0.7+8`:**
   1. **Concept 1 (Glacial Monolith `A`) Logo & Icons:** Adaptive, round, and legacy launcher icons (`mipmap-*`), `AetherSplashOverlay`, `ic_stat_aether` 5-density monochrome notification PNGs, and `res/raw/keep.xml` R8 protection.
   2. **Per-Agent Floating Notification Icons:** Transparent floating `largeIcon`s (`ic_notif_agent_{claude,agy,codex,pty}.png`) delivered on the `aether_approvals_v2` Android notification channel.
   3. **Agent Access Modes (`auto_edit`, `full_auto`, `ask`):** Persisted default + picker in `NewSessionSheet`, live per-session switcher in `SessionChatScreen` (`PATCH /api/sessions/:id/mode`), `Allow & switch session to Full Auto` action on `ApprovalCard`, and native CLI/RPC enforcement (`claude --permission-mode`, `agy --dangerously-skip-permissions`, `codex` `approvalPolicy`/`sandbox`).
@@ -155,7 +155,8 @@ flutter build apk --release
   5. **Android Back Navigation (`PopScope`):** `PopScope` + navigation history stack in `HomeShell` for predictable back navigation across tabs and project filters.
   6. **Compact QR & Debug Notification CLI:** Compact `aether://p?...` terminal QR framing, root `package.json` ergonomic scripts, and `POST /api/debug/test-notification` (`npm run notif`).
   7. **Open-Source / GitHub Readiness:** Portable `./install.sh` (`--apk`, `--all`, `--qr`, `--no-hooks`, `--no-service`), `README.md`, clean root `.gitignore`, and scrubbed default paths (`'~'`).
-- **Local Workstation Status (`dev-laptop`):** `aether-bridge.service` running from `bridge/dist/cli.js`, Claude hooks active, `v1.0.6+7` release APK verified on Android over Wi-Fi LAN.
+  8. **Per-Laptop Pause / Resume Toggle (`v1.0.7+8`):** 1-tap `Pause` / `Resume` pill in `ConnectedMachinesDrawer` (persisted via `PairedHost.paused` without unpairing), suppressing reconnects & approval alerts while paused, paired with a Home `N Laptops · Paused` indicator and bridge 0ms hook pass-through when 0 phones are connected.
+- **Local Workstation Status (`dev-laptop`):** `aether-bridge.service` running from `bridge/dist/cli.js`, Claude hooks active, `v1.0.7+8` release APK verified on Android over Wi-Fi LAN.
 - **Remaining Backlog (Milestone 2):**
   1. Make `codex app-server` **on-demand** (lazy-spawn only when phone requests Codex, auto-shutdown after idle timeout) — zero idle child processes.
   2. Lazy-load historical Claude JSONL messages on demand (index metadata only at boot) so bridge startup is sub-second and peak RAM drops from ~880 MB to ~40 MB.

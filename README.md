@@ -10,6 +10,27 @@ Aether turns your Android phone into a direct control hub for **Claude Code**, *
 
 ---
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/home.png" alt="Aether Home — Fleet Hub & Approvals" width="260" /><br />
+      <sub><b>Fleet Home &amp; Approvals</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/chat.png" alt="Aether Live Chat & Access Modes" width="260" /><br />
+      <sub><b>Live Chat &amp; Access Modes</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/changes.png" alt="Aether Git Diff Viewer" width="260" /><br />
+      <sub><b>Git Diff Viewer</b></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Prerequisites
 
 **On each Linux laptop:**
@@ -48,7 +69,7 @@ Optional installer flags:
 ### Option A — Download Prebuilt APK (Recommended, no Flutter needed)
 
 1. On your Android phone, open the [latest GitHub Release](https://github.com/DarshanchGIT/aether/releases/latest).
-2. Download **`aether-v1.0.6.apk`** and tap it to install (enable "Install unknown apps" if prompted).
+2. Download **`aether-v1.0.7.apk`** and tap it to install (enable "Install unknown apps" if prompted).
 
 ### Option B — Build the Android APK from Source (1 Command)
 

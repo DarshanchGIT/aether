@@ -90,7 +90,10 @@ export function createBridgeServer(options: BridgeServerOptions = {}): BridgeSer
   const app = Fastify({ logger: false });
   app.register(fastifyWebsocket);
 
-  const claude = new ClaudeAdapter();
+  const wsClients = new Set<WsSocket>();
+  const claude = new ClaudeAdapter({
+    hasConnectedClients: () => wsClients.size > 0,
+  });
   const agy = new AgyAdapter();
   const codex = new CodexAdapter();
   const pty = new PtyAdapter();
@@ -102,7 +105,6 @@ export function createBridgeServer(options: BridgeServerOptions = {}): BridgeSer
     pty,
   };
 
-  const wsClients = new Set<WsSocket>();
   const diffStatsCache = new Map<string, { stats: DiffStats | null; expiresAt: number }>();
   let mdns: MdnsBroadcaster | null = null;
   let adaptersStarted = false;
@@ -600,6 +602,9 @@ export function createBridgeServer(options: BridgeServerOptions = {}): BridgeSer
         socket.on('close', () => {
           wsClients.delete(socket);
           subscribedSessions.clear();
+          if (wsClients.size === 0) {
+            claude.releasePendingApprovals();
+          }
         });
       },
     );

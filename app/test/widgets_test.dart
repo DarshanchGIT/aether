@@ -12,6 +12,7 @@ import 'package:aether/screens/sessions_screen.dart';
 import 'package:aether/services/fleet_controller.dart';
 import 'package:aether/services/host_storage.dart';
 import 'package:aether/services/link_launcher.dart';
+import 'package:aether/services/notification_service.dart';
 import 'package:aether/services/voice_service.dart';
 import 'package:aether/theme/aether_theme.dart';
 import 'package:aether/widgets/aether_markdown_view.dart';
@@ -69,6 +70,21 @@ class _TestWsChannel extends StreamChannelMixin<dynamic>
   Stream<dynamic> get stream => _incoming.stream;
 
   void dispose() => _incoming.close();
+}
+
+class _SpyNotificationService extends NotificationService {
+  final List<ApprovalRequest> shown = [];
+
+  @override
+  Future<void> initialize({void Function(String? payload)? onTap}) async {}
+
+  @override
+  Future<void> showApprovalNotification({
+    required PairedHost host,
+    required ApprovalRequest approval,
+  }) async {
+    shown.add(approval);
+  }
 }
 
 void main() {
@@ -737,6 +753,165 @@ void main() {
         expect(find.text('Showing 15 of 15'), findsOneWidget);
 
         // Dispose FleetController before test invariant check so WS ping timer cancels cleanly.
+        await tester.pumpWidget(const SizedBox.shrink());
+        fleet.dispose();
+        fakeWs.dispose();
+      },
+    );
+
+    testWidgets(
+      'FleetController.toggleHostPaused persists paused state, suppresses notifications, and updates ConnectedMachinesDrawer + Home pill',
+      (tester) async {
+        final fakeWs = _TestWsChannel();
+        final spyNotifs = _SpyNotificationService();
+        final storage = InMemoryHostStorage(
+          initialHosts: const [
+            PairedHost(
+              machineId: 'm-live-1',
+              hostname: 'dev-laptop',
+              lanUrl: 'http://192.168.1.10:7777',
+              tailscaleUrl: 'http://100.64.0.10:7777',
+              token: 'tok-1',
+            ),
+          ],
+        );
+
+        final client = MockClient((request) async {
+          if (request.url.toString() == 'http://192.168.1.10:7777/health') {
+            return http.Response('offline', 503);
+          }
+          if (request.url.toString() == 'http://100.64.0.10:7777/health') {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'machineId': 'm-live-1',
+                'hostname': 'dev-laptop',
+                'version': 1,
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/api/sessions') {
+            return http.Response(
+              jsonEncode({'sessions': [], 'total': 0, 'hasMore': false}),
+              200,
+            );
+          }
+          return http.Response('not found', 404);
+        });
+
+        final fleet = FleetController(
+          storage: storage,
+          notifications: spyNotifs,
+          httpClient: client,
+          webSocketFactory: (_) => fakeWs,
+          enableMdns: false,
+        );
+        await fleet.initialize();
+        await tester.runAsync(() async {
+          for (var i = 0; i < 30 && fleet.onlineHostCount == 0; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        });
+
+        expect(fleet.routeForHost('m-live-1'), ConnectionRoute.tailscale);
+        expect(fleet.onlineHostCount, 1);
+        expect(fleet.hasAnyTailscaleRoute, isTrue);
+        expect(fleet.tailscaleHostnames, ['dev-laptop']);
+        expect(fleet.allHostsPaused, isFalse);
+
+        await tester.pumpWidget(
+          wrapTheme(
+            ListenableBuilder(
+              listenable: fleet,
+              builder: (context, _) => HomeScreen(
+                fleet: fleet,
+                onOpenSession: (_) {},
+                onOpenSessions: ({agent, projectCwd, projectName}) {},
+                onOpenPairScreen: () {},
+              ),
+            ),
+            disableAnimations: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open Connected Machines drawer from top-right pill.
+        expect(find.text('1 Laptop'), findsOneWidget);
+        await tester.tap(find.text('1 Laptop'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Connected Machines'), findsOneWidget);
+        expect(find.text('dev-laptop'), findsOneWidget);
+        expect(find.text('Pause'), findsOneWidget);
+
+        // Tap Pause -> host stays paired, route becomes Paused, alerts off.
+        await tester.tap(find.text('Pause'));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+
+        expect(fleet.hosts, hasLength(1));
+        expect(fleet.isHostPaused('m-live-1'), isTrue);
+        expect(fleet.allHostsPaused, isTrue);
+        expect(fleet.routeForHost('m-live-1'), ConnectionRoute.paused);
+        expect(fleet.onlineHostCount, 0);
+        expect(fleet.hasAnyTailscaleRoute, isFalse);
+        expect(fleet.tailscaleHostnames, isEmpty);
+
+        final persisted = await storage.loadHosts();
+        expect(persisted.single.paused, isTrue);
+
+        // UI shows Resume button, 'Paused · alerts off', and Home pill indicator.
+        expect(find.text('Resume'), findsOneWidget);
+        expect(find.text('Paused · alerts off'), findsOneWidget);
+        expect(find.text('· Paused'), findsOneWidget);
+
+        // Approval event while paused never triggers notification.
+        fleet.connectionFor('m-live-1')!.handleServerEvent({
+          'type': 'approval.requested',
+          'approval': {
+            'id': 'apr-suppressed',
+            'sessionId': 'claude:s1',
+            'agent': 'claude',
+            'toolName': 'Bash',
+            'summary': 'Must stay quiet',
+            'commandOrDetail': 'ls',
+            'cwd': '/home/darshan/aether',
+            'createdAt': '2026-12-15T10:02:00Z',
+          },
+        });
+        expect(spyNotifs.shown, isEmpty);
+
+        // Reloading from storage restores paused state without probing.
+        final reloaded = FleetController(
+          storage: storage,
+          notifications: spyNotifs,
+          httpClient: client,
+          webSocketFactory: (_) => fakeWs,
+          enableMdns: false,
+        );
+        await reloaded.initialize();
+        expect(reloaded.isHostPaused('m-live-1'), isTrue);
+        expect(reloaded.routeForHost('m-live-1'), ConnectionRoute.paused);
+        reloaded.dispose();
+
+        // Tap Resume -> switches back to Pause and reconnects.
+        await tester.tap(find.text('Resume'));
+        await tester.pump();
+        await tester.runAsync(() async {
+          for (var i = 0; i < 30 && fleet.onlineHostCount == 0; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        });
+        await tester.pumpAndSettle();
+
+        expect(fleet.isHostPaused('m-live-1'), isFalse);
+        expect(fleet.routeForHost('m-live-1'), ConnectionRoute.tailscale);
+        expect(find.text('Pause'), findsOneWidget);
+        expect(find.text('Paused · alerts off'), findsNothing);
+        expect((await storage.loadHosts()).single.paused, isFalse);
+
         await tester.pumpWidget(const SizedBox.shrink());
         fleet.dispose();
         fakeWs.dispose();

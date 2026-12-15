@@ -469,5 +469,123 @@ void main() {
       conn.dispose();
       fakeWs.dispose();
     });
+
+    test('pause() closes WS, clears pending approvals, suppresses alerts, and ignores LAN updates until connect()', () async {
+      final host = const PairedHost(
+        machineId: 'm-pause',
+        hostname: 'pause-box',
+        lanUrl: 'http://192.168.1.60:7777',
+        token: 'tok',
+      );
+      var activeWs = _FakeWebSocketChannel();
+      var healthCalls = 0;
+
+      final client = MockClient((request) async {
+        if (request.url.path == '/health') {
+          healthCalls++;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'machineId': 'm-pause',
+              'hostname': 'pause-box',
+              'version': 1,
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/sessions') {
+          return http.Response(
+            jsonEncode({
+              'sessions': [
+                {
+                  'id': 'claude:s-pause',
+                  'agent': 'claude',
+                  'origin': 'cli',
+                  'title': 'pause-repo',
+                  'cwd': '/home/darshan/pause-repo',
+                  'status': 'needs_approval',
+                  'updatedAt': '2026-12-15T10:00:00Z',
+                  'pendingApproval': {
+                    'id': 'apr-1',
+                    'sessionId': 'claude:s-pause',
+                    'agent': 'claude',
+                    'toolName': 'Bash',
+                    'summary': 'Run tests',
+                    'commandOrDetail': 'flutter test',
+                    'cwd': '/home/darshan/pause-repo',
+                    'createdAt': '2026-12-15T10:00:00Z',
+                  },
+                },
+              ],
+              'total': 1,
+              'hasMore': false,
+            }),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final approvalsSeen = <ApprovalRequest>[];
+      final conn = HostConnection(
+        host: host,
+        httpClient: client,
+        webSocketFactory: (_) {
+          activeWs = _FakeWebSocketChannel();
+          return activeWs;
+        },
+        onApprovalRequested: (_, apr) => approvalsSeen.add(apr),
+      );
+
+      await conn.connect();
+      expect(conn.isPaused, isFalse);
+      expect(conn.isConnected, isTrue);
+      expect(conn.route, ConnectionRoute.lan);
+      expect(conn.sessions.single.pendingApproval, isNotNull);
+      final initialHealthCalls = healthCalls;
+
+      await conn.pause();
+      expect(conn.isPaused, isTrue);
+      expect(conn.isConnected, isFalse);
+      expect(conn.route, ConnectionRoute.paused);
+      expect(conn.lastError, isNull);
+      expect(activeWs._sink.closed, isTrue);
+      expect(conn.sessions.single.pendingApproval, isNull);
+      expect(conn.sessions.single.status, SessionStatus.idle);
+
+      // Guard: approvals NEVER fire while paused.
+      conn.handleServerEvent({
+        'type': 'approval.requested',
+        'approval': {
+          'id': 'apr-while-paused',
+          'sessionId': 'claude:s-pause',
+          'agent': 'claude',
+          'toolName': 'Bash',
+          'summary': 'Should not notify',
+          'commandOrDetail': 'echo nope',
+          'cwd': '/home/darshan/pause-repo',
+          'createdAt': '2026-12-15T10:01:00Z',
+        },
+      });
+      expect(approvalsSeen, isEmpty);
+
+      // Updating LAN URL via mDNS keeps the host paused until user resumes.
+      conn.updateHost(host.copyWith(lanUrl: 'http://192.168.1.61:7777'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(conn.isPaused, isTrue);
+      expect(conn.route, ConnectionRoute.paused);
+      expect(conn.host.lanUrl, 'http://192.168.1.61:7777');
+      expect(healthCalls, initialHealthCalls);
+
+      // Resuming via connect() clears paused flag and reconnects.
+      await conn.connect();
+      expect(conn.isPaused, isFalse);
+      expect(conn.isConnected, isTrue);
+      expect(conn.route, ConnectionRoute.lan);
+      expect(healthCalls, greaterThan(initialHealthCalls));
+
+      conn.dispose();
+      activeWs.dispose();
+    });
   });
 }
