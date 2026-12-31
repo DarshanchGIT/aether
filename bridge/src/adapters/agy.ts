@@ -289,6 +289,7 @@ export class AgyAdapter implements AgentAdapter {
   private readonly sessions = new Map<string, AgySessionState>();
   private readonly pendingApprovals = new Map<string, PendingAgyApproval>();
   private readonly listeners = new Set<BridgeEventListener>();
+  private brainRescanTimer: ReturnType<typeof setInterval> | null = null;
 
   onEvent(listener: BridgeEventListener): () => void {
     this.listeners.add(listener);
@@ -313,9 +314,17 @@ export class AgyAdapter implements AgentAdapter {
       return;
     }
     await this.discoverConversations();
+    this.brainRescanTimer = setInterval(
+      () => { void this.scanBrainDirs().then(() => this.peekAllTranscriptMetadata()); },
+      15_000,
+    );
   }
 
   async stop(): Promise<void> {
+    if (this.brainRescanTimer !== null) {
+      clearInterval(this.brainRescanTimer);
+      this.brainRescanTimer = null;
+    }
     for (const [id, entry] of this.pendingApprovals.entries()) {
       entry.resolve('deny');
       this.pendingApprovals.delete(id);
@@ -391,7 +400,7 @@ export class AgyAdapter implements AgentAdapter {
           }
           if (!stat.isFile()) return;
 
-          this.sessions.set(sessionId, {
+          const state: AgySessionState = {
             rawId,
             sessionId,
             title: 'Gemini Session',
@@ -405,10 +414,18 @@ export class AgyAdapter implements AgentAdapter {
             hasDiscoveredTranscript: true,
             pendingApproval: null,
             activeStreamText: '',
-          });
+          };
+          this.sessions.set(sessionId, state);
+          this.emit({ type: 'session.updated', session: this.buildSummary(state) });
         }),
       );
     }
+  }
+
+  private async peekAllTranscriptMetadata(): Promise<void> {
+    await Promise.all(
+      Array.from(this.sessions.values()).map((state) => this.peekTranscriptMetadata(state)),
+    );
   }
 
   private async peekTranscriptMetadata(state: AgySessionState): Promise<void> {

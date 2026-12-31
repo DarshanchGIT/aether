@@ -44,6 +44,7 @@ class HostConnection extends ChangeNotifier {
 
   final Map<String, SessionSummary> _sessionsById = {};
   final Map<String, List<ChatMessage>> _messagesBySession = {};
+  final Map<String, Map<String, StringBuffer>> _deltaBuffersBySession = {};
   final Map<String, StringBuffer> _ptyBufferBySession = {};
   final Set<String> _notifiedApprovalIds = {};
   final Set<String> _pendingApprovalInFlight = {};
@@ -348,7 +349,12 @@ class HostConnection extends ChangeNotifier {
         final sid = event['sessionId'] as String?;
         final rawMsg = event['message'];
         if (sid != null && rawMsg is Map) {
-          final msg = ChatMessage.fromJson(Map<String, dynamic>.from(rawMsg));
+          var msg = ChatMessage.fromJson(Map<String, dynamic>.from(rawMsg));
+          final buffers = _deltaBuffersBySession[sid];
+          final buf = buffers?.remove(msg.id);
+          if (buf != null && buf.isNotEmpty) {
+            msg = msg.copyWith(text: msg.text + buf.toString());
+          }
           final list = _messagesBySession.putIfAbsent(sid, () => []);
           final existingIndex = list.indexWhere((m) => m.id == msg.id);
           if (existingIndex >= 0) {
@@ -378,21 +384,20 @@ class HostConnection extends ChangeNotifier {
         final mid = event['messageId'] as String?;
         final delta = event['delta'] as String? ?? '';
         if (sid != null && mid != null && delta.isNotEmpty) {
-          final list = _messagesBySession.putIfAbsent(sid, () => []);
-          final idx = list.indexWhere((m) => m.id == mid);
-          if (idx >= 0) {
-            list[idx] = list[idx].copyWith(text: list[idx].text + delta);
-          } else {
-            list.add(
-              ChatMessage(
-                id: mid,
-                sessionId: sid,
-                role: ChatRole.assistant,
-                text: delta,
-                timestamp: DateTime.now().toUtc(),
-              ),
-            );
+          final existing = _messagesBySession[sid];
+          if (existing != null) {
+            final idx = existing.indexWhere((m) => m.id == mid);
+            if (idx >= 0) {
+              existing[idx] = existing[idx].copyWith(
+                text: existing[idx].text + delta,
+              );
+              notifyListeners();
+              break;
+            }
           }
+          final buffers = _deltaBuffersBySession.putIfAbsent(sid, () => {});
+          final buf = buffers.putIfAbsent(mid, StringBuffer.new);
+          buf.write(delta);
           notifyListeners();
         }
         break;
@@ -645,6 +650,33 @@ class HostConnection extends ChangeNotifier {
           .whereType<Map>()
           .map((e) => ChatMessage.fromJson(Map<String, dynamic>.from(e)))
           .toList(growable: false);
+
+      final pendingBuffers = _deltaBuffersBySession.remove(sessionId);
+      if (pendingBuffers != null && pendingBuffers.isNotEmpty) {
+        for (final msg in parsed) {
+          final buf = pendingBuffers.remove(msg.id);
+          if (buf != null && buf.isNotEmpty) {
+            final idx = parsed.indexWhere((m) => m.id == msg.id);
+            if (idx >= 0) {
+              parsed[idx] = parsed[idx].copyWith(
+                text: parsed[idx].text + buf.toString(),
+              );
+            }
+          }
+        }
+        for (final entry in pendingBuffers.entries) {
+          parsed.add(
+            ChatMessage(
+              id: entry.key,
+              sessionId: sessionId,
+              role: ChatRole.assistant,
+              text: entry.value.toString(),
+              timestamp: DateTime.now().toUtc(),
+            ),
+          );
+        }
+      }
+
       _messagesBySession[sessionId] = List.of(parsed);
       return parsed;
     } finally {
